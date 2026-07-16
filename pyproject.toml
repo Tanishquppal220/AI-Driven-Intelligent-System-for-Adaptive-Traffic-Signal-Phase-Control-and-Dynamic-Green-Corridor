@@ -24,6 +24,7 @@ dependencies = [
     "eventlet>=0.40.4",
     "tensorflow-cpu>=2.21.0",
     "librosa>=0.11.0",
+    "gunicorn>=21.2.0",
 ]
 
 [project.optional-dependencies]

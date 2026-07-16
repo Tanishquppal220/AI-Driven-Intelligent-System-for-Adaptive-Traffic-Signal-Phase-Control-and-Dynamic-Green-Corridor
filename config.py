@@ -51,7 +51,7 @@ CAMERA_INDEX: int = 0
 CAMERA_BUFFER_SIZE: int = 1
 
 # ── Flask / GUI ──────────────────────────────────────────────────────────────
-FLASK_HOST: str = os.getenv("FLASK_HOST", "127.0.0.1")
+FLASK_HOST: str = os.getenv("FLASK_HOST", "0.0.0.0")
 FLASK_PORT: int = _env_int("FLASK_PORT", 5000)
 FLASK_DEBUG: bool = _env_bool("FLASK_DEBUG", False)
 
