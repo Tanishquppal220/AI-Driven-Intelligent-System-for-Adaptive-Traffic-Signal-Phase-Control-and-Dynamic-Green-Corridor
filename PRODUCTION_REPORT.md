@@ -135,3 +135,43 @@ POST /api/v1/signal/decide
 2. **Move state (`_history`, `current_phase`) out of memory** and either into a database (Redis) or require it in the ESP32 payload.
 3. **Move RL backpropagation** (`online_update`) to a background queue.
 4. **Migrate to FastAPI** for better async handling and data validation, using a unified JSON payload.
+---
+
+## 6. Model Training & Evaluation Issues
+
+### YOLO Object Detection (`trafficDetection.ipynb` & `emergnecy_detection.ipynb`)
+#### Identified Issues:
+1. **Background / Negative Samples Handling:**
+   The training script distributes negative images (no objects) by copying them and writing empty `.txt` files. While this is valid in YOLO for teaching the model background, doing this heavily in fine-tuning can sometimes suppress recall if the class imbalance (positive vs negative) is not managed carefully during the loss calculation.
+2. **Hardcoded Class Mapping:**
+   The script aggressively maps all kept classes to `0` (e.g., `parts[0] = "0"`). This destroys inter-class variance if you later want to differentiate between a car, a truck, or an emergency vehicle.
+3. **Data Augmentation Constraints:**
+   The YOLO training uses `flipud=0.0` (correct, cars don't drive upside down) but uses `fliplr=0.5`. In some fixed-camera intersection scenarios, horizontal flip might accidentally teach the model incorrect lane trajectories if used for predictive tracking.
+
+#### Proposed Solutions:
+*   **Merge Datasets:** Create a single dataset with standard vehicles (Class 0) and Emergency Vehicles (Class 1). Stop wiping out the emergency classes to `0`. Train a single YOLO model on this merged dataset to fix the dual-inference latency issue discussed in Section 1.
+
+### Siren Detection Training (`Siren.ipynb`)
+#### Identified Issues:
+*   The notebook prepares data using `librosa.feature.melspectrogram` and saves the model as a `.tflite` binary. As mentioned in Section 2, the exact preprocessing steps (FFT window size, hop length, normalization bounds) used in this notebook *must* exactly match the ESP32 C++ audio pipeline. If the ESP32's DSP library computes the FFT slightly differently, the TFLite model will fail silently (predicting garbage).
+
+#### Proposed Solutions:
+*   **End-to-End Export:** Export the Mel-Spectrogram transform layer *inside* the TensorFlow model itself using `tf.signal`. This means the ESP32 only has to pass raw PCM arrays, and the TFlite model handles the FFT. This guarantees mathematical consistency between training and production.
+
+### Density Prediction (`traffic-Density.ipynb`)
+#### Identified Issues:
+*   The XGBoost model relies on temporal features like `hour` and `day of week`. In a stateless API, if the server and the ESP32 timezone or clock are misaligned, predictions will warp.
+#### Proposed Solutions:
+*   Ensure the API accepts a Unix timestamp from the ESP32 rather than relying on the server's `datetime.now()`, ensuring the forecast aligns with the physical reality of the intersection.
+
+### DQN Signal Optimizer Training (`training/DQN/`)
+#### Identified Issues:
+1. **Reward Function Scaling (`environment.py`):**
+   The reward calculation is: `reward = (+3.0 * throughput) - (0.02 + 0.02 * congestion) * total_waiting - 0.0001 * duration`. The penalty for choosing a long duration (`0.0001 * duration`) is extremely small compared to the throughput reward. The agent might learn to always pick the maximum duration (60s) to maximize throughput while ignoring the minuscule duration penalty.
+2. **State Normalization Cap:**
+   `MAX_VEHICLES_NORM = 30.0` is used to normalize the queue length. If a lane backs up beyond 30 vehicles, the state representation clips to `1.0`. The agent becomes blind to severe traffic jams because 30 vehicles and 100 vehicles look identical to the neural network.
+
+#### Proposed Solutions:
+*   **Tune Reward:** Increase the `duration` penalty slightly or make it non-linear so that needlessly long greens are actively punished.
+*   **Dynamic State Scaling:** Use a log-scale for vehicle counts or increase `MAX_VEHICLES_NORM` to `100.0` to ensure the agent can perceive and react to catastrophic congestion.
+*   **State Payload:** Reiterate that the DQN requires `current_phase` and `elapsed` time. The ESP32 API must strictly enforce passing these values in the JSON request, or the DQN will have no context of the current cycle.
